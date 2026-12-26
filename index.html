@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>9upper · 聖誕版</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:-apple-system,"PingFang HK","Noto Sans TC",sans-serif;
+         background:linear-gradient(160deg,#0b3d2e,#14532d 55%,#7f1d1d); color:#fff;
+         min-height:100vh; padding:20px 16px 40px; }
+  .wrap { max-width:520px; margin:0 auto; }
+  h1 { text-align:center; font-size:38px; margin:10px 0 2px; }
+  .sub { text-align:center; opacity:.85; margin-bottom:22px; font-size:15px; }
+  .card { background:rgba(255,255,255,.96); color:#1f2937; border-radius:18px;
+          padding:20px; margin-bottom:16px; box-shadow:0 8px 24px rgba(0,0,0,.25); }
+  .card h2 { margin:0 0 12px; font-size:19px; }
+  label { display:block; font-size:14px; font-weight:600; margin:12px 0 6px; }
+  input { width:100%; padding:13px; font-size:17px; border:2px solid #d1d5db; border-radius:12px; outline:none; }
+  input:focus { border-color:#15803d; }
+  button { width:100%; padding:16px; font-size:19px; font-weight:700; border:none; border-radius:14px; margin-top:14px; cursor:pointer; }
+  .btn-red{background:#dc2626;color:#fff}.btn-green{background:#15803d;color:#fff}
+  .btn-gold{background:#f59e0b;color:#fff}.btn-grey{background:#e5e7eb;color:#374151}
+  button:disabled{opacity:.45}
+  .code{font-size:54px;font-weight:800;letter-spacing:8px;text-align:center;color:#b91c1c;margin:6px 0}
+  .hint{font-size:14px;color:#6b7280;line-height:1.55}
+  .players{list-style:none;padding:0;margin:10px 0}
+  .players li{padding:11px 14px;background:#f3f4f6;border-radius:12px;margin-bottom:8px;font-size:17px;display:flex;justify-content:space-between}
+  .role{text-align:center;font-size:32px;font-weight:800;margin:8px 0}
+  .role-thinker{color:#7c3aed}.role-honest{color:#15803d}.role-bluffer{color:#dc2626}
+  .question{font-size:26px;font-weight:800;text-align:center;line-height:1.45;background:#fef9c3;border-radius:14px;padding:20px 14px;margin:14px 0}
+  .hints{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:10px 0}
+  .hints span{background:#e0e7ff;color:#3730a3;font-weight:700;font-size:17px;padding:8px 16px;border-radius:999px}
+  .secret{font-size:18px;line-height:1.7;background:#dcfce7;border-radius:14px;padding:16px;min-height:150px}
+  .filler{font-size:18px;line-height:1.7;background:#fee2e2;border-radius:14px;padding:16px;min-height:150px}
+  .timer{font-size:64px;font-weight:800;text-align:center;color:#b91c1c;margin:4px 0}
+  .hidden{display:none!important}
+  .err{color:#dc2626;font-weight:600;font-size:15px;margin-top:10px}
+  .ready-ok{color:#15803d;font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎄 9upper 🎅</h1>
+  <div class="sub">一個講真話，其餘全部 9up。諗樣估唔估到邊個係老實人？</div>
+
+  <div id="screen-home">
+    <div class="card">
+      <h2>🏠 主持人開房</h2>
+      <button class="btn-red" onclick="createRoom()">開房，俾 link 大家入</button>
+      <button class="btn-gold" onclick="demoStart()">▶ 試玩 flow（一部電話，唔使等齊人）</button>
+    </div>
+    <div class="card">
+      <h2>🚪 入 CODE 參加</h2>
+      <label>CODE（4 個字）</label>
+      <input id="room-code" maxlength="4" style="text-transform:uppercase" placeholder="例如：X7K2">
+      <button class="btn-green" onclick="joinRoom()">報到</button>
+      <div class="err" id="join-err"></div>
+    </div>
+    <div class="card">
+      <h2>玩法</h2>
+      <p class="hint">
+        主持人開房，send link 俾大家撳入去，唔使入名。<br>
+        每舖開始之前，玩嘅人撳「報到玩呢舖」，冇撳自動當唔玩；主持人睇人數啱先撳開始。<br>
+        每舖開始嗰格，邊個想做「諗樣」就撳「我係諗樣」，嗰個唔使估，照睇提詞；其餘 1 個「老實人」，其他係「9upper」。<br>
+        題目同 3 個提詞全部人睇到（1 真 2 假）。<br>
+        全員撳「開始」之後倒數 10 秒：老實人睇到真解說，其他人睇到提詞加一段廢話。<br>
+        之後無限時輪流解釋、盤問，諗樣自己估。唔計分，舖舖清。收皮咭自己數。
+      </p>
+    </div>
+  </div>
+
+  <div id="screen-lobby" class="hidden">
+    <div class="card">
+      <h2 style="text-align:center">CODE</h2>
+      <div class="code" id="lobby-code">----</div>
+      <p class="hint" style="text-align:center">send link 俾大家撳入去。至少 3 人先開到舖。</p>
+      <ul class="players" id="lobby-players"></ul>
+      <div id="share-box" class="hidden">
+        <label>入房 link（send 俾朋友，撳入去自動報到）</label>
+        <input id="share-link" readonly>
+        <button class="btn-gold" onclick="copyLink()">複製 link</button>
+      </div>
+      <button class="btn-red hidden" id="btn-start" onclick="hostCheckin()">開始報到</button>
+      <p class="hint hidden" id="lobby-wait">報到成功，等主持人開始……</p>
+      <div class="err" id="lobby-err"></div>
+    </div>
+  </div>
+
+  <div id="screen-game" class="hidden">
+    <div class="card" id="game-card"></div>
+  </div>
+</div>
+
+<script>
+// [題目, 真解說, 提詞1, 提詞2, 提詞3]（提詞 1 真 2 假，次序已打亂）
+const QUESTIONS = [
+ [
+  "咩係「毒鵝膏」？",
+  "係已知毒菇入面最毒嘅一種。有可能係羅馬皇帝克勞狄烏斯同神聖羅馬帝國皇帝查爾斯六世嘅死因。",
+  [
+   "毒物",
+   "食物",
+   "藥材"
+  ]
+ ],
+ [
+  "咩係「法老之蛇」？",
+  "一種用化學膨脹原理嘅爆竹。點燃後會出煙，膨脹之後變成好似蛇咁嘅形態。",
+  [
+   "化學",
+   "傳說",
+   "動物"
+  ]
+ ],
+ [
+  "咩係「拉撒路現象」？",
+  "腦死嘅病人死後，脊椎被觸碰時，有機會舉高雙手再交叉喺胸前，令人以為復活，其實只係神經嘅本能反應。",
+  [
+   "生理現象",
+   "宗教",
+   "魔術"
+  ]
+ ],
+ [
+  "咩係「心意把」？",
+  "由心意拳演變而成，係少林秘傳絕技，雖然只有一個動作，但變化莫測。據傳練到極致可以達到無上境界。",
+  [
+   "武術",
+   "感情",
+   "器具"
+  ]
+ ],
+ [
+  "咩係「美有姬」？",
+  "指日本著名印象培訓師重太美雪。印象培訓即係透過姿勢小技巧，令自己變得可愛、帥氣、討人喜歡。",
+  [
+   "人物",
+   "日本",
+   "食物"
+  ]
+ ],
+ [
+  "咩係「馬鈴薯戰爭」？",
+  "18世紀後期因巴伐利亞王位繼承問題而起嘅戰爭。雙方集中切斷對方補給同糧食路線，各自損失2萬名士兵。",
+  [
+   "歷史",
+   "農業",
+   "貿易"
+  ]
+ ],
+ [
+  "咩係「獅吼式」？",
+  "瑜珈姿勢之一，要盡力模仿獅子形態，最重要係發出好似獅子咁嘅吼叫：眼望眉心、舌頭向下伸長、發出吼聲、手指張開，四個動作同時做。",
+  [
+   "體育",
+   "軍武",
+   "武功"
+  ]
+ ],
+ [
+  "咩係「泰妙素」？",
+  "又叫「泰妙靈」，係一種用喺豬同禽類等動物身上嘅抗生素。",
+  [
+   "醫藥",
+   "泰國",
+   "月經"
+  ]
+ ],
+ [
+  "咩係「飛券」？",
+  "哥德式建築風格入面嘅一種結構，喺建築物外側用拱形支撐去分散牆身壓力。",
+  [
+   "建築",
+   "飛航",
+   "餐廳"
+  ]
+ ],
+ [
+  "咩係「棉花糖實驗」？",
+  "1966年到1970年代早期喺幼兒園做嘅一系列自制力心理學實驗：小朋友可以即刻拎一份獎勵（有時係棉花糖），或者等實驗者返嚟拎兩份。",
+  [
+   "心理學",
+   "法律",
+   "荷蘭"
+  ]
+ ],
+ [
+  "咩係「切香腸戰術」？",
+  "透過一系列微小、漸進嘅行動，喺唔引發對方強烈反擊嘅情況下，逐步達成原本難以一次實現嘅目標。",
+  [
+   "政治",
+   "軍事",
+   "食物"
+  ]
+ ],
+ [
+  "咩係「床山」？",
+  "日本傳統職業，專門負責為相撲力士梳理同綁出傳統髮髻（例如大銀杏）嘅髮型師。",
+  [
+   "職業",
+   "日本",
+   "家具"
+  ]
+ ],
+ [
+  "咩係「大人買」？",
+  "源自日本嘅流行語，指成年人憑經濟實力，大量或者整套購買原本針對兒童設計嘅玩具、零食或者周邊商品。",
+  [
+   "消費",
+   "社會",
+   "兒童"
+  ]
+ ],
+ [
+  "咩係「蘑菇管理定律」？",
+  "組織對待初入職場者，好似種蘑菇咁將佢哋放喺陰暗角落（不受重視嘅部門）、澆灌糞便（指派雜務），任其自生自滅。",
+  [
+   "管理學",
+   "心理",
+   "農業"
+  ]
+ ],
+ [
+  "咩係「魔鬼蛋」？",
+  "一道西式冷盤：水煮蛋切半挖出蛋黃，混合美乃滋、芥末醬等調味料，再填返入蛋白入面。",
+  [
+   "料理",
+   "西餐",
+   "節日"
+  ]
+ ],
+ [
+  "咩係「史翠珊效應」？",
+  "越想壓制或者刪除某啲資訊，反而令更多人知道同傳播。源自歌手史翠珊想告人刪走佢屋企相片，結果全世界都去睇。",
+  [
+   "傳播",
+   "心理",
+   "音樂"
+  ]
+ ],
+ [
+  "咩係「蒂凡尼問題」？",
+  "歷史小說入面出現真實存在過、但聽落好現代嘅名字（例如中世紀已經有Tiffany呢個名），讀者會覺得唔真實、作者亂作。",
+  [
+   "歷史",
+   "文學",
+   "珠寶"
+  ]
+ ],
+ [
+  "咩係「白熊效應」？",
+  "越叫自己唔好諗某樣嘢，個腦反而越諗住佢。源自實驗叫人唔好諗白熊，結果成日諗起。",
+  [
+   "心理",
+   "動物",
+   "睡眠"
+  ]
+ ],
+ [
+  "咩係「富蘭克林效應」？",
+  "幫過你一次忙嘅人，之後會更願意再幫你。因為佢個腦會合理化：我幫佢，一定係因為我鍾意佢。",
+  [
+   "心理",
+   "歷史人物",
+   "金錢"
+  ]
+ ],
+ [
+  "咩係「古德哈特定律」？",
+  "當一個指標變成目標，佢就唔再係好指標。例如用考試分數衡量學習，學校就會變成為分數而教。",
+  [
+   "管理",
+   "經濟",
+   "數學"
+  ]
+ ],
+ [
+  "咩係「切斯特頓柵欄」？",
+  "唔好隨便拆走你唔明點解存在嘅規矩或者制度，要先搞清楚佢當初點解設立，先至決定拆唔拆。",
+  [
+   "哲學",
+   "建築",
+   "農業"
+  ]
+ ],
+ [
+  "咩係「漢隆剃刀」？",
+  "唔好將可以用愚蠢或者無心之失解釋嘅事，歸咎於惡意。",
+  [
+   "哲學",
+   "武器",
+   "理髮"
+  ]
+ ],
+ [
+  "咩係「斯特金定律」？",
+  "任何領域入面，九成都係垃圾。源自科幻作家斯特金回應人哋話科幻小說大多係垃圾時講嘅。",
+  [
+   "文學",
+   "統計",
+   "法律"
+  ]
+ ],
+ [
+  "咩係「布魯克斯法則」？",
+  "一個已經延期嘅軟件項目再加人手，只會令佢更加延期，因為新人要培訓同溝通成本。",
+  [
+   "軟件",
+   "管理",
+   "建築"
+  ]
+ ],
+ [
+  "咩係「康威定律」？",
+  "一個組織設計出嚟嘅系統，結構會好似返嗰個組織本身嘅溝通結構。",
+  [
+   "軟件",
+   "組織",
+   "物理"
+  ]
+ ],
+ [
+  "咩係「霍桑效應」？",
+  "人知道自己被觀察嗰陣，表現會變好，唔關環境改善事。源自工廠實驗，燈光點改工人效率都升。",
+  [
+   "心理",
+   "工廠",
+   "燈光"
+  ]
+ ],
+ [
+  "咩係「宜家效應」？",
+  "人會高估自己親手砌出嚟嘅嘢嘅價值，就算砌得唔完美都覺得特別珍貴。",
+  [
+   "心理",
+   "家具",
+   "消費"
+  ]
+ ],
+ [
+  "咩係「峰終定律」？",
+  "人記住一段經歷，主要記住最強烈嗰刻同結尾嗰刻，唔係成段平均感受。",
+  [
+   "心理",
+   "記憶",
+   "山峰"
+  ]
+ ],
+ [
+  "咩係「蔡格尼克效應」？",
+  "未完成嘅事比已完成嘅事更容易記住，個腦會一直掛住未做完嗰啲。",
+  [
+   "心理",
+   "記憶",
+   "工作"
+  ]
+ ],
+ [
+  "咩係「冒名頂替症候群」？",
+  "明明有能力同成就，都覺得自己係呃返嚟，驚遲早俾人發現自己唔夠格。",
+  [
+   "心理",
+   "職場",
+   "疾病"
+  ]
+ ],
+ [
+  "咩係「普羅克汝斯忒斯之床」？",
+  "源自希臘神話強盜將客人拉長或者斬短去就張床，比喻用一套僵硬標準強行套落所有人身上，一刀切。",
+  [
+   "神話",
+   "家具",
+   "醫療"
+  ]
+ ],
+ [
+  "咩係「戈耳狄俄斯之結」？",
+  "源自傳說一個解唔開嘅結，亞歷山大大帝一劍斬斷。比喻用大膽直接嘅方法解決複雜難題。",
+  [
+   "傳說",
+   "歷史",
+   "繩結"
+  ]
+ ],
+ [
+  "咩係「鬱金香狂熱」？",
+  "17世紀荷蘭鬱金香球莖價格被炒到天價，一個球莖可以換一間大屋，之後泡沫爆破，係史上最早有記錄嘅投機泡沫之一。",
+  [
+   "歷史",
+   "花卉",
+   "荷蘭"
+  ]
+ ],
+ [
+  "咩係「南海泡沫」？",
+  "18世紀英國南海公司股價被炒到瘋狂，連科學家牛頓都蝕錢，泡沫爆破令好多人破產。",
+  [
+   "歷史",
+   "金融",
+   "海洋"
+  ]
+ ],
+ [
+  "咩係「燈塔水母」？",
+  "一種可以「返老還童」嘅水母，成熟之後可以變返幼體階段，理論上可以不斷重複，近乎永生。",
+  [
+   "生物",
+   "海洋",
+   "燈塔"
+  ]
+ ],
+ [
+  "咩係「水熊蟲」？",
+  "一種極細嘅生物，捱得住極端高溫低溫、輻射、真空，連太空環境都生存到。",
+  [
+   "生物",
+   "太空",
+   "昆蟲"
+  ]
+ ],
+ [
+  "咩係「殭屍螞蟻」？",
+  "螞蟻被一種真菌感染後，真菌會控制佢行為，令佢爬到高處咬住葉死去，方便真菌散播孢子。",
+  [
+   "生物",
+   "真菌",
+   "昆蟲"
+  ]
+ ],
+ [
+  "咩係「屍花」？",
+  "世界上最大嘅花之一，開花時散發腐肉臭味，靠吸引蒼蠅嚟傳粉。",
+  [
+   "植物",
+   "花卉",
+   "氣味"
+  ]
+ ],
+ [
+  "咩係「見血封喉」？",
+  "一種劇毒樹木，汁液入血可以令人心臟停頓，古代用嚟做箭毒。",
+  [
+   "植物",
+   "毒物",
+   "武術"
+  ]
+ ],
+ [
+  "咩係「雞隻性別鑑定師」？",
+  "專門喺小雞出世第一日，靠睇泄殖腔分辨公母嘅職業，要快同準，日本有專門訓練學校。",
+  [
+   "職業",
+   "農業",
+   "動物"
+  ]
+ ],
+ [
+  "咩係「聞臭師」？",
+  "專門用鼻聞產品氣味嘅職業，例如測試除臭劑、香水、或者檢查食物同日用品有冇異味。",
+  [
+   "職業",
+   "氣味",
+   "化妝品"
+  ]
+ ],
+ [
+  "咩係「遺物整理師」？",
+  "專門幫過世者家屬整理遺物、清理住所嘅職業，要分類保留、捐贈同棄置，日本同韓國都有。",
+  [
+   "職業",
+   "日本",
+   "家居"
+  ]
+ ],
+ [
+  "咩係「謝罪屋」？",
+  "日本一種代人道歉嘅服務，收費派人代替客戶去向對方鞠躬道歉、處理糾紛。",
+  [
+   "職業",
+   "日本",
+   "法律"
+  ]
+ ],
+ [
+  "咩係「品水師」？",
+  "專門品評飲用水味道嘅專業人士，好似品酒師咁，分辨唔同水源嘅礦物質味同口感。",
+  [
+   "職業",
+   "飲食",
+   "水"
+  ]
+ ],
+ [
+  "咩係「凱撒沙律」？",
+  "唔關羅馬凱撒大帝事，係1924年墨西哥一間餐廳廚師Caesar Cardini發明，用羅馬生菜、麵包粒、帕瑪森芝士同特製醬汁。",
+  [
+   "料理",
+   "歷史",
+   "羅馬"
+  ]
+ ],
+ [
+  "咩係「提拉米蘇」？",
+  "意大利甜品，名字意思係「帶我走」或者「令我振作」，用咖啡浸手指餅加馬斯卡彭芝士同可可粉。",
+  [
+   "料理",
+   "意大利",
+   "咖啡"
+  ]
+ ],
+ [
+  "咩係「牧羊人派」？",
+  "英國傳統菜，底層係免治羊肉加蔬菜，面層鋪薯蓉焗香。用牛肉做嘅版本叫農舍派。",
+  [
+   "料理",
+   "英國",
+   "羊"
+  ]
+ ],
+ [
+  "咩係「班尼迪克蛋」？",
+  "早餐菜式，英式鬆餅上面放火腿、水波蛋，再淋荷蘭醬。",
+  [
+   "料理",
+   "早餐",
+   "雞蛋"
+  ]
+ ],
+ [
+  "咩係「灰犀牛」？",
+  "比喻明顯、好大機會發生、但人哋一直唔理嘅危機，同完全意想不到嘅黑天鵝相反。",
+  [
+   "經濟",
+   "動物",
+   "危機"
+  ]
+ ],
+ [
+  "咩係「倖存者偏差」？",
+  "只睇到成功或者生存落嚟嘅例子，忽略咗失敗消失咗嗰啲，得出錯誤結論。例如只睇成功創業故事。",
+  [
+   "統計",
+   "心理",
+   "戰爭"
+  ]
+ ]
+];
+const FILLERS = [
+ "聖誕快樂！你而家個樣好鎮定，隔離位完全估唔到你乜都唔知。記住，作故仔要作到有紋有路，講慢啲，望住諗樣對眼，唔好笑場。提詞三個揀一個嚟吹，吹到天花龍鳳就贏晒。加油，影帝就係你！",
+ "恭喜你抽中 9upper，呢個係全場最自由嘅身份，講乜都得，冇人知你講大話。深呼吸，諗個似模似樣嘅故仔，加入少少細節，例如年份、地點、人名，咁就好真。唔好講太快，太快會露餡㗎。",
+ "你而家心跳可能有啲快，正常嘅，老實人嗰個都一樣緊張。望吓提詞，揀個最順口嘅方向作落去，作到一半停一停扮諗嘢，效果一流。記住，你唔係講大話，你係分享你嘅版本啫。",
+ "聖誕老人話你今年好乖，所以俾你做 9upper。作故仔秘訣：開頭講「其實呢件事係咁嘅」，跟住亂噏一通，最尾加句「信不信由你」。諗樣聽到一頭霧水，你就成功咗一半。保持微笑，唔好眨眼眨得太密。",
+ "唔使驚，9upper 先係呢隻 game 嘅靈魂。老實人得一個，講真話嗰個反而最可疑。你要做嘅就係講得比真話更真，加入感情，加入經歷，講到好似你親身經歷過咁。作完之後坐定定，唔好亂望。",
+ "你睇吓隔離嗰個，佢可能都係 9upper，大家都喺度扮鎮定。提詞三個，1 真 2 假，你估邊個真都冇所謂，作得通就得。講嘢嗰陣記住唔好望住部電話，望住諗樣，氣勢贏一半。聖誕快樂，作大啲！",
+ "呢一刻，你係全場最有創意嘅人。答案你唔知，但故仔你可以作到飛起。記住三個原則：唔好太短，唔好太長，唔好笑。講完之後飲啖嘢，扮冇嘢發生，諗樣就會開始懷疑人生。你得嘅，9upper 之王！",
+ "警告：你而家個表情管理好重要。唔好皺眉，唔好摸鼻，唔好望天花板。自然啲，就好似平時吹水咁。提詞俾咗你方向，順住作落去，作到邊度唔通就轉彎，冇人會追問到底。加油，呃到諗樣今晚你就係 MVP。",
+ "聖誕節快樂，新年進步！你抽中 9upper 即係上天俾你表演嘅機會。作故仔要加鹽加醋，講到有聲有色，最好加埋「我阿爺以前講過」呢啲金句，可信度即刻升三級。唔好驚，講錯冇人知，因為冇人知答案。",
+ "深呼吸，慢慢睇提詞。邊個詞最有感覺就用邊個，作個故仔包住佢。記住，諗樣唔知答案，佢只係估邊個最似講真話。你講得越肯定，佢越信你。唔好講「可能」「應該」，講「係」「就係咁」。氣勢！",
+ "你而家係 9upper，即係全場得你一個可以亂噏而唔使負責。好好享受呢 10 秒，諗定開場白，諗定結尾，中間自由發揮。講完之後唔好補充，補充多錯多。坐定定，微笑，飲嘢，深藏不露，高手風範。",
+ "恭喜，你嘅任務係呃到諗樣。提詞三個入面有一個真嘅，如果你咁啱用中真嗰個，恭喜你，你講嘅嘢有一部分係真嘅。唔好諗太多，作啦，作得開心最重要，聖誕 party 嚟㗎嘛，輸贏唔重要，呃到人最重要！"
+];
+function randomFiller(){ return FILLERS[Math.floor(Math.random()*FILLERS.length)]; }
+const $ = id => document.getElementById(id);
+function show(id){ ["screen-home","screen-lobby","screen-game"].forEach(x=>$(x).classList.toggle("hidden",x!==id)); }
+function esc(t){ return String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function shuffle(a){ a=a.slice(); for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
+
+// 每部電話一個匿名 ID，記住佢，斷線重連都係同一個人
+let deviceId="";
+try{
+  deviceId=localStorage.getItem("9upper-device")||"";
+  if(!deviceId){ deviceId="d"+Math.random().toString(36).slice(2,10); localStorage.setItem("9upper-device",deviceId); }
+}catch(e){ deviceId="d"+Math.random().toString(36).slice(2,10); }
+
+let peer=null,isHost=false,myId=null,roomCode="";
+let conns={},hostConn=null;
+let joined={};        // 房主：deviceId -> peerId（入咗房嘅所有電話）
+let G=null;           // 房主遊戲狀態
+let qOrder=shuffle(QUESTIONS.map((_,i)=>i)),qPtr=0;
+let timerInt=null,wakeLock=null;
+
+async function keepAwake(){ try{ if("wakeLock" in navigator) wakeLock=await navigator.wakeLock.request("screen"); }catch(e){} }
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible"&&peer) keepAwake(); });
+
+function makeCode(){ const c="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  return Array.from({length:4},()=>c[Math.floor(Math.random()*c.length)]).join(""); }
+
+let mq=null;
+const BROKER="wss://broker.emqx.io:8084/mqtt";
+function topic(suffix){ return "tam9up/"+roomCode+"/"+suffix; }
+function mqConnect(onReady){
+  mq=mqtt.connect(BROKER,{clientId:"tam9up-"+deviceId+"-"+Math.random().toString(36).slice(2,8),clean:true,connectTimeout:8000,reconnectPeriod:2000});
+  mq.on("connect",onReady);
+  mq.on("error",e=>{ const el=isHost?$("lobby-err"):$("join-err"); if(el) el.textContent="連線出問題，重試緊…"; });
+}
+function sendAction(msg){ if(mq) mq.publish(topic("action"),JSON.stringify({...msg,from:deviceId})); }
+function fakeConn(dev){ return {peer:dev,send:m=>{ if(mq) mq.publish(topic("view/"+dev),JSON.stringify(m)); }}; }
+function createRoom(){
+  isHost=true; roomCode=makeCode(); myId=deviceId; keepAwake();
+  mqConnect(()=>{
+    joined[deviceId]=deviceId;
+    mq.subscribe(topic("action"));
+    $("lobby-code").textContent=roomCode;
+    $("btn-start").classList.remove("hidden");
+    $("share-box").classList.remove("hidden");
+    $("share-link").value=location.href.split("?")[0]+"?room="+roomCode;
+    show("screen-lobby"); renderLobby();
+  });
+  // handler set after mq exists
+  const iv=setInterval(()=>{ if(mq){ clearInterval(iv);
+    mq.on("message",(t,payload)=>{
+      if(t!==topic("action")) return;
+      let msg; try{ msg=JSON.parse(payload.toString()); }catch(e){ return; }
+      if(msg.from===deviceId) return;
+      hostHandle(fakeConn(msg.from),msg);
+    });
+  }},50);
+}
+function joinRoom(){
+  const code=$("room-code").value.trim().toUpperCase();
+  if(code.length!==4){ $("join-err").textContent="入 4 字 CODE 先。"; return; }
+  isHost=false; roomCode=code; myId=deviceId; keepAwake();
+  try{ localStorage.setItem("9upper-room",code); }catch(e){}
+  $("join-err").textContent="入緊房…";
+  mqConnect(()=>{
+    mq.subscribe([topic("view/"+deviceId),topic("lobby")]);
+    $("lobby-code").textContent=roomCode;
+    $("lobby-wait").classList.remove("hidden");
+    show("screen-lobby");
+    sendAction({type:"join",device:deviceId});
+  });
+  const iv=setInterval(()=>{ if(mq){ clearInterval(iv);
+    mq.on("message",(t,payload)=>{
+      let msg; try{ msg=JSON.parse(payload.toString()); }catch(e){ return; }
+      guestHandle(msg);
+    });
+    mq.on("connect",()=>{ if(!isHost&&roomCode) sendAction({type:"join",device:deviceId}); });
+  }},50);
+}
+function copyLink(){
+  const v=$("share-link").value;
+  if(navigator.clipboard) navigator.clipboard.writeText(v).then(()=>alert("複製咗，send 俾朋友啦"));
+  else{ $("share-link").select(); document.execCommand("copy"); alert("複製咗，send 俾朋友啦"); }
+}
+function renderLobby(){
+  const n=Object.keys(joined).length;
+  $("lobby-players").innerHTML=`<li><span>已入房電話</span><b>${n} 部</b></li>`;
+  if(isHost){
+    $("btn-start").disabled=n<3;
+    $("btn-start").textContent=n<3?`等齊至少 3 人（而家 ${n} 人）`:`開始報到（${n} 人入咗房）`;
+  }
+}
+function broadcastLobby(){
+  renderLobby();
+  if(mq) mq.publish(topic("lobby"),JSON.stringify({type:"lobby",count:Object.keys(joined).length}));
+}
+function guestHandle(msg){
+  if(msg.type==="lobby"){
+    $("lobby-players").innerHTML=`<li><span>已入房電話</span><b>${msg.count} 部</b></li>`;
+  }
+  if(msg.type==="view") renderView(msg.view);
+  if(msg.type==="err") $("lobby-err").textContent=msg.text;
+}
+
+// ---------- 房主 ----------
+function deviceOfPeer(pid){
+  for(const d in joined) if(joined[d]===pid) return d;
+  return null;
+}
+function hostHandle(conn,msg){
+  if(msg.type==="join"){
+    const dev=String(msg.device||conn.peer);
+    const oldPeer=joined[dev];
+    joined[dev]=conn.peer; conns[conn.peer]=conn;
+    if(G){
+      // 斷線重連：將舊 peerId 換成新嘅，身份唔變
+      if(oldPeer&&oldPeer!==conn.peer){
+        if(G.thinkerId===oldPeer) G.thinkerId=conn.peer;
+        if(G.honestId===oldPeer) G.honestId=conn.peer;
+        G.participants=G.participants.map(x=>x===oldPeer?conn.peer:x);
+        if(G.checked[oldPeer]){ G.checked[conn.peer]=true; delete G.checked[oldPeer]; }
+        if(G.ready[oldPeer]){ G.ready[conn.peer]=true; delete G.ready[oldPeer]; }
+      }
+      conn.send({type:"view",view:viewFor(conn.peer)});
+      broadcastViews();
+    } else broadcastLobby();
+    return;
+  }
+  if(!G) return;
+  if(msg.type==="checkin"&&G.phase==="checkin"){
+    if(!G.checked[conn.peer]&&Object.keys(G.checked).length>=G.expected) return; // 滿額，唔俾多部電話入
+    G.checked[conn.peer]=true; broadcastViews();
+  }
+  if(msg.type==="claim"&&G.phase==="ready"&&!G.thinkerId&&G.participants.includes(conn.peer)) hostClaim(conn.peer);
+  if(msg.type==="ready"&&G.phase==="ready"&&G.participants.includes(conn.peer)){
+    G.ready[conn.peer]=true; checkAllReady(); broadcastViews();
+  }
+}
+// 主持人撳「開始報到」/「下一舖」：入報到格
+function hostStartTutorialRound(){
+  if(!G||G.phase!=="checkin") return;
+  const parts=Object.keys(G.checked);
+  if(parts.length<3) return;
+  G.participants=parts;
+  G.tutorial=true;
+  G.question="咩係「拉撒路現象」？";
+  G.answer="腦死嘅病人死後，脊椎被觸碰時，有機會舉高雙手再交叉喺胸前，令人以為復活，其實只係神經嘅本能反應。";
+  G.hints=["生理現象","宗教","魔術"];
+  G.phase="ready"; G.ready={}; G.thinkerId=null; G.honestId=null;
+  broadcastViews();
+}
+function hostCheckin(){
+  const round=G?G.round+1:1;
+  G={round,phase:"checkin",checked:{[myId]:true},expected:Math.max(3,Object.keys(joined).length),
+     participants:[],thinkerId:null,honestId:null,
+     question:null,answer:null,hints:[],ready:{},endsAt:null};
+  broadcastViews();
+}
+// 主持人自己報到
+function hostCheckinSelf(){ if(G&&G.phase==="checkin"){ G.checked[myId]=true; broadcastViews(); } }
+// 主持人改人數：全部重新報到
+function hostSetExpected(n){
+  if(!G||G.phase!=="checkin") return;
+  n=Math.max(3,Math.min(20,n));
+  if(n===G.expected) return;
+  G.expected=n;
+  G.checked={[myId]:true};
+  broadcastViews();
+}
+// 主持人睇人數啱，撳開始呢舖：唔齊人唔准開始
+function hostStartRound(){
+  if(!G||G.phase!=="checkin") return;
+  const parts=Object.keys(G.checked);
+  if(parts.length<3) return;
+  const missing=Object.keys(joined).length-parts.length;
+  if(missing>0&&!confirm(`仲有 ${missing} 人未報到，照開始？
+未報到嘅人呢舖當唔玩。`)) return;
+  G.participants=parts;
+  if(qPtr>=qOrder.length){ qOrder=shuffle(qOrder); qPtr=0; }
+  const [q,a,hints]=QUESTIONS[qOrder[qPtr++]];
+  G.question=q; G.answer=a; G.hints=shuffle(hints);
+  G.phase="ready"; G.ready={}; G.thinkerId=null; G.honestId=null;
+  broadcastViews();
+}
+function hostClaim(pid){
+  if(!G||G.phase!=="ready"||G.thinkerId) return;
+  G.thinkerId=pid;
+  const others=G.participants.filter(x=>x!==pid);
+  G.honestId=others[Math.floor(Math.random()*others.length)];
+  checkAllReady(); broadcastViews();
+}
+function hostReadySelf(){
+  if(G&&G.phase==="ready"&&G.participants.includes(myId)){
+    G.ready[myId]=true; checkAllReady(); broadcastViews();
+  }
+}
+function checkAllReady(){
+  if(G.thinkerId&&G.participants.filter(x=>x!==G.thinkerId).every(x=>G.ready[x])){
+    G.phase="peek";
+    if(G.tutorial){ G.endsAt=null; }
+    else{ G.endsAt=Date.now()+10000;
+      setTimeout(()=>{ if(G&&G.phase==="peek"&&!G.tutorial){ G.phase="talk"; G.endsAt=null; broadcastViews(); } },10050); }
+  }
+}
+function hostTutorialNext(){ if(G&&G.tutorial&&G.phase==="peek"){ G.phase="talk"; broadcastViews(); } }
+function hostReveal(){ if(G){ G.phase="reveal"; broadcastViews(); } }
+// 主持人重新開始：唔計呢舖，返去報到格，舖數唔加
+function hostRestart(){
+  if(!G) return;
+  if(!confirm("重新開始？呢舖唔計，全部人返去報到格。")) return;
+  G.round--; hostCheckin(); G.restarted=true; broadcastViews();
+}
+
+function viewFor(pid){
+  const role=pid===G.thinkerId?"thinker":pid===G.honestId?"honest":"bluffer";
+  return {phase:G.phase,round:G.round,role,
+    playing:G.participants.includes(pid),
+    checkedCount:Object.keys(G.checked).length,expected:G.expected,restarted:!!G.restarted,
+    joinedCount:Object.keys(joined).length,
+    iChecked:!!G.checked[pid],
+    question:G.question,hints:G.hints,
+    answer:(role==="honest"&&G.phase==="peek")||G.phase==="reveal"?G.answer:null,
+    readyCount:G.participants.filter(x=>x!==G.thinkerId&&G.ready[x]).length,
+    total:G.participants.length-1,
+    iAmReady:!!G.ready[pid],hasThinker:!!G.thinkerId,iAmThinker:pid===G.thinkerId,
+    endsAt:G.endsAt,tutorial:!!G.tutorial,isHostView:pid===myId};
+}
+function broadcastViews(){
+  renderView(viewFor(myId));
+  Object.entries(conns).forEach(([pid,c])=>c.send({type:"view",view:viewFor(pid)}));
+}
+
+// ---------- 畫面 ----------
+function renderView(v){
+  show("screen-game");
+  clearInterval(timerInt);
+  let h=v.tutorial?`<p class="hint" style="text-align:center;font-weight:700;color:#b45309">🎓 教學舖（唔計分，無讀秒）<br>主持人解釋完先下一步</p>`
+    :`<p class="hint" style="text-align:center">第 ${v.round} 舖</p>`;
+
+  if(v.phase==="checkin"){
+    if(v.restarted) h+=`<p style="text-align:center;color:#b91c1c;font-weight:700">主持人重新開始，呢舖唔計。</p>`;
+    h+=`<p style="text-align:center;font-size:19px;line-height:1.7">呢舖玩唔玩？<br>玩嘅撳下面報到，唔齊人唔准開始。</p>`;
+    h+=`<div class="timer">${v.checkedCount} / ${v.expected} 人</div>`;
+    h+=`<p class="hint" style="text-align:center">已報到 / 主持人定嘅人數</p>`;
+    if(v.isHostView){
+      h+=`<p class="hint" style="text-align:center">主持人必玩，已自動計埋你。<br>改人數會全部重新報到。</p>`;
+      h+=`<div style="display:flex;gap:8px">
+            <button class="btn-grey" onclick="hostSetExpected(${v.expected-1})">－ 人數</button>
+            <button class="btn-grey" onclick="hostSetExpected(${v.expected+1})">＋ 人數</button>
+          </div>`;
+      h+=demoMode&&v.checkedCount<v.expected?`<button class="btn-gold" onclick="demoCheckinOthers()">模擬其他 7 人報到</button>`:"";
+      h+=v.checkedCount===v.expected
+        ? `<button class="btn-red" onclick="hostStartRound()">齊人，開始呢舖（${v.expected} 人）</button>
+           <button class="btn-gold" onclick="hostStartTutorialRound()">齊人，呢舖係試玩（${v.expected} 人）</button>`
+        : `<button class="btn-red" disabled>未齊人，唔准開始（仲差 ${v.expected-v.checkedCount} 人）</button>`;
+    } else {
+      h+=v.iChecked
+        ? `<button class="btn-grey" disabled>✔ 你報咗到，等齊人</button>`
+        : `<button class="btn-green" onclick="pressCheckin()">🙋 報到玩呢舖</button>`;
+    }
+    $("game-card").innerHTML=h; return;
+  }
+
+  if(!v.playing){
+    h+=`<p style="text-align:center;font-size:19px;line-height:1.7">你呢舖冇報到，唔玩住。<br>下一舖報到嗰陣撳掣就入返嚟。</p>`;
+    $("game-card").innerHTML=h; return;
+  }
+
+  if(v.phase!=="ready") h+=`<div class="question">${esc(v.question)}</div>`;
+  else h+=`<div class="question">🎄 題目喺倒數嗰陣先出<br><span style="font-size:16px;font-weight:600">全員撳晒開始先睇到</span></div>`;
+  if(v.phase!=="ready")
+    h+=`<div class="hints">${v.hints.map(x=>`<span>${esc(x)}</span>`).join("")}</div>`;
+
+  if(v.phase==="ready"){
+    h+=`<p class="hint" style="text-align:center">遮住部電話，唔好俾隔離位睇到。<br>${v.tutorial?"全員撳「開始」先出題，教學無讀秒。":"全員撳「開始」先倒數 10 秒。"}</p>`;
+    h+=`<div class="timer">${v.readyCount}/${v.total}</div>`;
+    h+=v.iAmReady
+      ? `<button class="btn-grey" disabled>✔ 你撳咗，等其他人……</button>`
+      : `<button class="btn-red" onclick="pressReady()">開始</button>`;
+    if(v.readyCount===v.total&&!v.hasThinker)
+      h+=`<p style="text-align:center;color:#b91c1c;font-weight:700">⚠️ 未有人做諗樣，邊個做？</p>`;
+    if(demoMode&&v.readyCount<v.total) h+=`<button class="btn-gold" onclick="demoReadyOthers()">模擬其他人撳開始</button>`;
+    if(v.iAmThinker) h+=`<button class="btn-gold" disabled>🤔 你係諗樣</button>`;
+    else if(!v.hasThinker) h+=`<button class="btn-gold" onclick="pressClaim()">🤔 我係諗樣</button>`;
+  }
+  if(v.phase==="peek"){
+    h+=v.tutorial?`<div class="timer" style="font-size:26px">🎓 慢慢睇，無讀秒</div>`:`<div class="timer" id="timer">10</div>`;
+    if(v.role==="honest"){
+      h+=`<div class="role role-honest">😇 你係老實人</div>
+          <div class="secret"><b>真解說${v.tutorial?"（教學，唔會消失）":"（10 秒後消失）"}：</b><br>${esc(v.answer)}</div>`;
+    }else if(v.role==="thinker"){
+      h+=`<div class="role role-thinker">🤔 你係諗樣</div>
+          <p style="text-align:center;font-size:17px;line-height:1.7">提詞就係上面 3 個，1 真 2 假。<br>一陣聽佢哋解釋，盤問細節，估邊個係老實人。</p>`;
+    }else{
+      h+=`<div class="role role-bluffer">🤥 你係 9upper</div>
+          <div class="filler">提詞就係上面 3 個，1 真 2 假。${randomFiller()}</div>`;
+    }
+  }
+  if(v.tutorial&&v.phase==="peek"&&v.isHostView) h+=`<button class="btn-gold" onclick="hostTutorialNext()">解釋完，下一步（去講解畫面）</button>`;
+  if(demoMode&&v.phase==="peek") h+=`<div style="display:flex;gap:8px"><button class="btn-grey" onclick="demoPeekAs(\'honest\')">睇老實人版</button><button class="btn-grey" onclick="demoPeekAs(\'bluffer\')">睇9upper版</button><button class="btn-grey" onclick="demoPeekAs(\'thinker\')">睇諗樣版</button></div>`;
+  if(v.phase==="talk"){
+    h+=`<p style="text-align:center;font-size:18px;line-height:1.7">
+        內容收埋咗喇。<br>輪流解釋，諗樣盤問，慢慢嚟，無限時。<br>
+        收皮咭自己數，估完先開估。<br>電話唔好鎖芒，主持人部電話尤其唔好熄。</p>`;
+    if(v.isHostView) h+=`<button class="btn-gold" onclick="hostReveal()">開估（邊個係老實人＋真解說）</button>`;
+    else h+=`<p class="hint" style="text-align:center">等主持人開估……</p>`;
+  }
+  if(v.phase==="reveal"){
+    h+=`<div class="role role-honest">😇 開估</div>
+        <div class="secret"><b>真解說：</b><br>${esc(v.answer)}</div>
+        <p class="hint" style="text-align:center">邊個係老實人，自己企出嚟認啦。</p>`;
+    if(v.isHostView) h+=v.tutorial?`<button class="btn-green" onclick="hostCheckin()">🎓 教學完，正式開始（去報到）</button>`:`<button class="btn-green" onclick="hostCheckin()">↩️ 重新開始（下一舖重新報到）</button>`;
+    else h+=`<p class="hint" style="text-align:center">等主持人開下一舖……</p>`;
+  }
+  $("game-card").innerHTML=h;
+  if(v.phase==="peek"&&v.endsAt){
+    const tick=()=>{ const el=$("timer"); if(!el){clearInterval(timerInt);return;}
+      el.textContent=Math.max(0,Math.ceil((v.endsAt-Date.now())/1000)); };
+    tick(); timerInt=setInterval(tick,200);
+  }
+}
+function pressCheckin(){ if(isHost) hostCheckinSelf(); else sendAction({type:"checkin"}); }
+function pressClaim(){ if(isHost) hostClaim(myId); else sendAction({type:"claim"}); }
+function pressReady(){ if(isHost) hostReadySelf(); else sendAction({type:"ready"}); }
+
+
+// ---------- 試玩模式：一部電話模擬 8 人 ----------
+let demoMode=false;
+function demoStart(){
+  demoMode=true; isHost=true; myId="me";
+  joined={me:"me",a:"a",b:"b",c:"c",d:"d",e:"e",f:"f",g:"g"};
+  conns={};
+  hostCheckin();
+}
+function demoCheckinOthers(){
+  ["a","b","c","d","e","f","g"].forEach(x=>G.checked[x]=true);
+  broadcastViews();
+}
+function demoReadyOthers(){
+  G.participants.filter(x=>x!==myId).forEach(x=>G.ready[x]=true);
+  checkAllReady(); broadcastViews();
+}
+function demoPeekAs(role){
+  const v=viewFor(myId);
+  if(role==="honest"){ v.role="honest"; v.answer=G.answer; }
+  if(role==="bluffer"){ v.role="bluffer"; }
+  if(role==="thinker"){ v.role="thinker"; }
+  renderView(v);
+}
+
+// 撳 link 入嚟：自動入房
+(function(){
+  const room=(new URLSearchParams(location.search).get("room")||"").toUpperCase();
+  if(room.length===4){ $("room-code").value=room; joinRoom(); }
+})();
+
+</script>
+</body>
+</html>
